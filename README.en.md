@@ -12,8 +12,8 @@ questions, the shared limiter serialises them, and the API answers HTTP 429
 long before the batch finishes.
 
 The fields are fixed and the objects do not move, so the answer can be cached:
-one box/cone search per observed field, one detail call per object ever, then
-every candidate is a local great-circle test.
+one cone search per observed field, one detail call per object, then every
+candidate is a local great-circle test.
 
 ## Install
 
@@ -46,15 +46,16 @@ else:
     ...
 ```
 
-`rows is None` means one of:
+`rows is None` means the catalogue cannot vouch for this position. Possible reasons:
 
-- the position is outside every catalogued region;
-- the region was never listed, or its listing is older than `max_age_hours`;
-- the database is unreadable.
+- the position is outside every cached cone;
+- that cone was never queried, or its data is older than `max_age_hours`;
+- the database cannot be read.
 
-Never read `None` as *"no known object"*. Answering that from a catalogue you
-cannot date is the silent false-clear this package exists to prevent. The reason
-string is returned even on success so a record can state which source answered.
+In that case query the live TNS/VSX API. If the live query fails too, treat the
+result as unknown and keep the reason. Do not conclude "no known object nearby"
+just because the catalogue returned `None`. On success the reason string says
+which source answered.
 
 VSX has the same contract: `catalog_gate.vsx_catalogue.trusted_cone_search`.
 
@@ -72,9 +73,10 @@ reservation = await limiter.acquire(
 )
 ```
 
-A slot is reserved atomically, so two processes cannot both believe they own
-the same interval. A caller that cannot get a slot within its deadline gets an
-error instead of silently hammering the API.
+When several processes ask at once, only one gets the time slot: the
+reservation is written to the same SQLite file, so two processes cannot both
+believe they own the same interval. A caller that cannot get a slot before its
+deadline gets an exception instead of continuing to hit the API.
 
 ## Paths and configuration
 
@@ -107,15 +109,14 @@ region, and one `/object` detail call per object that has no position yet.
 pytest
 ```
 
-The suite covers the bounding-box prefilter against a brute-force scan
-(including the RA seam and both poles), the coverage/age refusal cases, VSX
-response parsing, and the atomicity of the cross-process limiter.
+The suite covers:
 
-## Provenance
-
-Extracted from the MHP/SCANN transient-survey pipeline. No credentials,
-observatory-specific endpoints or data are included; the TNS key is read from
-the environment at runtime.
+- the TNS bounding-box prefilter against a point-by-point brute-force scan
+  (including the RA=0 seam and both poles);
+- refusal when the catalogue does not cover the position, is stale, or is
+  unreadable;
+- VSX response parsing;
+- no double allocation when several processes request limiter slots at once.
 
 ## License
 
